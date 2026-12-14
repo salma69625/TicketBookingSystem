@@ -1,0 +1,645 @@
+from fastapi import FastAPI, HTTPException, Header
+from pydantic import BaseModel, Field
+from uuid import UUID, uuid4
+from itertools import count
+from threading import Lock
+import psycopg
+import hashlib
+import json
+import time
+
+class BookingRequest(BaseModel):
+    user_id: UUID
+    passenger_id: UUID
+    flight_number: str
+    seat_number: str
+
+
+class FlightSegmentRequest(BaseModel):
+    flight_number: str
+    seat_number: str
+
+
+class MultiSegmentBookingRequest(BaseModel):
+    user_id: UUID
+    passenger_id: UUID
+    segments: list[FlightSegmentRequest] = Field(min_length=2, max_length=4)
+
+    
+
+app = FastAPI(
+    title="Ticket Booking System API",
+    description="REST API for a distributed flight booking system",
+    version="1.0.0"
+)
+
+DATABASE_URLS = [
+    "postgresql://root@localhost:26358/flight_booking?sslmode=disable",
+    "postgresql://root@localhost:26359/flight_booking?sslmode=disable",
+    "postgresql://root@localhost:26360/flight_booking?sslmode=disable"
+]
+connection_counter = count()
+connection_lock = Lock()
+
+
+def get_db_connection():
+
+    with connection_lock:
+        start_index = next(connection_counter) % len(DATABASE_URLS)
+
+    for offset in range(len(DATABASE_URLS)):
+
+        node_index = (start_index + offset) % len(DATABASE_URLS)
+        database_url = DATABASE_URLS[node_index]
+
+        try:
+            conn = psycopg.connect(
+                database_url,
+                connect_timeout=3
+            )
+
+            print(f"Connected to database node {node_index + 1}")
+            return conn
+
+        except psycopg.OperationalError:
+            print(f"Node {node_index + 1} unavailable. Trying next node...")
+            continue
+
+    raise HTTPException(
+        status_code=503,
+        detail="All database nodes are unavailable"
+    )
+
+@app.get("/")
+def home():
+    return {
+        "message": "Ticket Booking System API is running",
+        "status": "success"
+    }
+
+
+@app.get("/flights")
+def get_flights():
+ 
+    query = """
+        SELECT
+            f.flight_number,
+            origin.city AS origin_city,
+            origin.iata_code AS origin_code,
+            destination.city AS destination_city,
+            destination.iata_code AS destination_code,
+            f.departure_time,
+            f.arrival_time,
+            f.ticket_price,
+            f.status
+        FROM flights f
+        JOIN airports origin
+            ON f.origin_airport_id = origin.airport_id
+        JOIN airports destination
+            ON f.destination_airport_id = destination.airport_id;
+    """
+
+    with get_db_connection() as conn:
+        rows = conn.execute(query).fetchall()
+    return [
+        {
+            "flight_number": row[0],
+            "origin_city": row[1],
+            "origin_code": row[2],
+            "destination_city": row[3],
+            "destination_code": row[4],
+            "departure_time": row[5],
+            "arrival_time": row[6],
+            "ticket_price": float(row[7]),
+            "status": row[8]
+        }
+        for row in rows
+    ]
+@app.get("/flights/{flight_number}")
+def get_flight_by_number(flight_number: str):
+
+    query = """
+        SELECT
+            f.flight_number,
+            origin.city AS origin_city,
+            origin.iata_code AS origin_code,
+            destination.city AS destination_city,
+            destination.iata_code AS destination_code,
+            f.departure_time,
+            f.arrival_time,
+            f.ticket_price,
+            f.status
+        FROM flights f
+        JOIN airports origin
+            ON f.origin_airport_id = origin.airport_id
+        JOIN airports destination
+            ON f.destination_airport_id = destination.airport_id
+        WHERE f.flight_number = %s;
+    """
+
+    with get_db_connection() as conn:
+        row = conn.execute(query, (flight_number,)).fetchone()
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Flight not found"
+        )
+
+    return {
+        "flight_number": row[0],
+        "origin_city": row[1],
+        "origin_code": row[2],
+        "destination_city": row[3],
+        "destination_code": row[4],
+        "departure_time": row[5],
+        "arrival_time": row[6],
+        "ticket_price": float(row[7]),
+        "status": row[8]
+    }
+
+@app.post("/bookings")
+def create_booking(
+    booking: BookingRequest,
+    idempotency_key: UUID = Header(..., alias="Idempotency-Key")
+):
+    request_data = {
+        "user_id": str(booking.user_id),
+        "passenger_id": str(booking.passenger_id),
+        "flight_number": booking.flight_number,
+        "seat_number": booking.seat_number
+    }
+
+    request_hash = hashlib.sha256(
+        json.dumps(request_data, sort_keys=True).encode()
+    ).hexdigest()
+
+    for attempt in range(3):
+        try:
+            with get_db_connection() as conn:
+
+                # 1. Register the idempotency key
+                result = conn.execute(
+                    """
+                    INSERT INTO idempotency_keys
+                        (idempotency_key, user_id, request_hash)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING idempotency_key;
+                    """,
+                    (idempotency_key, booking.user_id, request_hash)
+                ).fetchone()
+
+                # 2. Handle repeated requests
+                if result is None:
+                    existing = conn.execute(
+                        """
+                        SELECT user_id, request_hash, booking_id
+                        FROM idempotency_keys
+                        WHERE idempotency_key = %s;
+                        """,
+                        (idempotency_key,)
+                    ).fetchone()
+
+                    if existing is None:
+                        raise HTTPException(503, "Please retry the request")
+
+                    if (
+                        existing[0] != booking.user_id
+                        or existing[1] != request_hash
+                    ):
+                        raise HTTPException(
+                            409,
+                            "Idempotency key was used with different request data"
+                        )
+
+                    if existing[2] is None:
+                        raise HTTPException(
+                            503,
+                            "Previous request is not completed"
+                        )
+
+                    old_booking = conn.execute(
+                        """
+                        SELECT booking_reference, booking_status
+                        FROM bookings
+                        WHERE booking_id = %s;
+                        """,
+                        (existing[2],)
+                    ).fetchone()
+                    if old_booking is None:
+                       raise HTTPException(
+                              503,
+                             "Previous booking record could not be found")
+
+                    return {
+                        "message": "Booking already exists",
+                        "booking_reference": old_booking[0],
+                        "booking_status": old_booking[1],
+                        "replayed": True
+                    }
+
+                # 3. Find the flight
+                flight = conn.execute(
+                    """
+                    SELECT flight_id, ticket_price
+                    FROM flights
+                    WHERE flight_number = %s
+                      AND status = 'Scheduled';
+                    """,
+                    (booking.flight_number,)
+                ).fetchone()
+
+                if flight is None:
+                    raise HTTPException(404, "Scheduled flight not found")
+
+                flight_id = flight[0]
+                ticket_price = flight[1]
+
+                # 4. Atomically reserve the seat
+                seat = conn.execute(
+                    """
+                    UPDATE seats
+                    SET status = 'Booked'
+                    WHERE flight_id = %s
+                      AND seat_number = %s
+                      AND status = 'Available'
+                    RETURNING seat_id;
+                    """,
+                    (flight_id, booking.seat_number)
+                ).fetchone()
+
+                if seat is None:
+                    raise HTTPException(
+                        409,
+                        "Seat is unavailable or does not exist"
+                    )
+
+                seat_id = seat[0]
+
+                # 5. Create the booking
+                booking_id = uuid4()
+                booking_reference = "BK-" + uuid4().hex[:12].upper()
+
+                conn.execute(
+                    """
+                    INSERT INTO bookings
+                        (booking_id, user_id, booking_reference, booking_status)
+                    VALUES (%s, %s, %s, 'Confirmed');
+                    """,
+                    (
+                        booking_id,
+                        booking.user_id,
+                        booking_reference
+                    )
+                )
+
+                # 6. Create the booking segment
+                segment = conn.execute(
+                    """
+                    INSERT INTO booking_segments
+                        (booking_id, flight_id, segment_order)
+                    VALUES (%s, %s, 1)
+                    RETURNING segment_id;
+                    """,
+                    (booking_id, flight_id)
+                ).fetchone()
+
+                segment_id = segment[0]
+
+                # 7. Create the booking detail
+                conn.execute(
+                    """
+                    INSERT INTO booking_details
+                        (segment_id, flight_id, passenger_id,
+                         seat_id, ticket_price)
+                    VALUES (%s, %s, %s, %s, %s);
+                    """,
+                    (
+                        segment_id,
+                        flight_id,
+                        booking.passenger_id,
+                        seat_id,
+                        ticket_price
+                    )
+                )
+
+                # 8. Complete the idempotency record
+                conn.execute(
+                    """
+                    UPDATE idempotency_keys
+                    SET booking_id = %s
+                    WHERE idempotency_key = %s;
+                    """,
+                    (booking_id, idempotency_key)
+                )
+
+                return {
+                    "message": "Booking created successfully",
+                    "booking_id": str(booking_id),
+                    "booking_reference": booking_reference,
+                    "flight_number": booking.flight_number,
+                    "seat_number": booking.seat_number,
+                    "ticket_price": float(ticket_price),
+                    "booking_status": "Confirmed",
+                    "replayed": False
+                }
+
+        except psycopg.Error as exc:
+            if exc.sqlstate == "40001":
+                print(f"Serialization failure on attempt {attempt + 1}")
+
+                if attempt == 2:
+                    print("Maximum retry attempts reached")
+                    raise HTTPException(
+                        503,
+                        "Transaction failed after 3 attempts"
+                    )
+
+                wait_time = 0.2 * (2 ** attempt)
+                print(f"Retrying after {wait_time} seconds...")
+
+                time.sleep(wait_time)
+                continue
+
+            raise HTTPException(
+                500,
+                "Database operation failed"
+            )
+
+    raise HTTPException(503, "Booking could not be completed")
+
+@app.post("/bookings/multi")
+def create_multi_segment_booking(
+    booking: MultiSegmentBookingRequest,
+    idempotency_key: UUID = Header(..., alias="Idempotency-Key")
+):
+    request_data = {
+        "user_id": str(booking.user_id),
+        "passenger_id": str(booking.passenger_id),
+        "segments": [
+            {
+                "flight_number": segment.flight_number,
+                "seat_number": segment.seat_number
+            }
+            for segment in booking.segments
+        ]
+    }
+
+    request_hash = hashlib.sha256(
+        json.dumps(request_data, sort_keys=True).encode()
+    ).hexdigest()
+
+    for attempt in range(3):
+        try:
+            with get_db_connection() as conn:
+
+                # 1. Register the idempotency key
+                result = conn.execute(
+                    """
+                    INSERT INTO idempotency_keys
+                        (idempotency_key, user_id, request_hash)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING idempotency_key;
+                    """,
+                    (idempotency_key, booking.user_id, request_hash)
+                ).fetchone()
+
+                # 2. Handle repeated requests
+                if result is None:
+                    existing = conn.execute(
+                        """
+                        SELECT user_id, request_hash, booking_id
+                        FROM idempotency_keys
+                        WHERE idempotency_key = %s;
+                        """,
+                        (idempotency_key,)
+                    ).fetchone()
+
+                    if existing is None:
+                        raise HTTPException(503, "Please retry the request")
+
+                    if (
+                        existing[0] != booking.user_id
+                        or existing[1] != request_hash
+                    ):
+                        raise HTTPException(
+                            409,
+                            "Idempotency key was used with different request data"
+                        )
+
+                    if existing[2] is None:
+                        raise HTTPException(
+                            503,
+                            "Previous request is not completed"
+                        )
+
+                    old_booking = conn.execute(
+                        """
+                        SELECT booking_reference, booking_status
+                        FROM bookings
+                        WHERE booking_id = %s;
+                        """,
+                        (existing[2],)
+                    ).fetchone()
+
+                    if old_booking is None:
+                        raise HTTPException(
+                            503,
+                            "Previous booking record could not be found"
+                        )
+
+                    return {
+                        "message": "Booking already exists",
+                        "booking_reference": old_booking[0],
+                        "booking_status": old_booking[1],
+                        "replayed": True
+                    }
+
+                # 3. Find all requested flights
+                flight_data = []
+
+                for segment in booking.segments:
+                    flight = conn.execute(
+                        """
+                        SELECT
+                            flight_id,
+                            ticket_price,
+                            origin_airport_id,
+                            destination_airport_id,
+                            departure_time,
+                            arrival_time
+                        FROM flights
+                        WHERE flight_number = %s
+                          AND status = 'Scheduled';
+                        """,
+                        (segment.flight_number,)
+                    ).fetchone()
+
+                    if flight is None:
+                        raise HTTPException(
+                            404,
+                            f"Scheduled flight {segment.flight_number} not found"
+                        )
+
+                    flight_data.append({
+                        "flight_number": segment.flight_number,
+                        "seat_number": segment.seat_number,
+                        "flight_id": flight[0],
+                        "ticket_price": flight[1],
+                        "origin": flight[2],
+                        "destination": flight[3],
+                        "departure": flight[4],
+                        "arrival": flight[5]
+                    })
+
+                # 4. Validate the connecting route
+                for index in range(len(flight_data) - 1):
+                    current_flight = flight_data[index]
+                    next_flight = flight_data[index + 1]
+
+                    if current_flight["destination"] != next_flight["origin"]:
+                        raise HTTPException(
+                            400,
+                            "The selected flights do not form a connected route"
+                        )
+
+                    if current_flight["arrival"] >= next_flight["departure"]:
+                        raise HTTPException(
+                            400,
+                            "The next flight must depart after the previous flight arrives"
+                        )
+
+                # 5. Create ONE booking for the entire journey
+                booking_id = uuid4()
+                booking_reference = "BK-" + uuid4().hex[:12].upper()
+
+                conn.execute(
+                    """
+                    INSERT INTO bookings
+                        (booking_id, user_id, booking_reference, booking_status)
+                    VALUES (%s, %s, %s, 'Confirmed');
+                    """,
+                    (
+                        booking_id,
+                        booking.user_id,
+                        booking_reference
+                    )
+                )
+
+                # 6. Reserve seats and create segments/details
+                total_price = 0
+                booked_segments = []
+
+                for index, segment_data in enumerate(flight_data, start=1):
+
+                    seat = conn.execute(
+                        """
+                        UPDATE seats
+                        SET status = 'Booked'
+                        WHERE flight_id = %s
+                          AND seat_number = %s
+                          AND status = 'Available'
+                        RETURNING seat_id;
+                        """,
+                        (
+                            segment_data["flight_id"],
+                            segment_data["seat_number"]
+                        )
+                    ).fetchone()
+
+                    if seat is None:
+                        raise HTTPException(
+                            409,
+                            f"Seat {segment_data['seat_number']} is unavailable "
+                            f"on flight {segment_data['flight_number']}"
+                        )
+
+                    seat_id = seat[0]
+
+                    # Create ordered booking segment
+                    segment = conn.execute(
+                        """
+                        INSERT INTO booking_segments
+                            (booking_id, flight_id, segment_order)
+                        VALUES (%s, %s, %s)
+                        RETURNING segment_id;
+                        """,
+                        (
+                            booking_id,
+                            segment_data["flight_id"],
+                            index
+                        )
+                    ).fetchone()
+
+                    segment_id = segment[0]
+
+                    # Create booking details
+                    conn.execute(
+                        """
+                        INSERT INTO booking_details
+                            (segment_id, flight_id, passenger_id,
+                             seat_id, ticket_price)
+                        VALUES (%s, %s, %s, %s, %s);
+                        """,
+                        (
+                            segment_id,
+                            segment_data["flight_id"],
+                            booking.passenger_id,
+                            seat_id,
+                            segment_data["ticket_price"]
+                        )
+                    )
+
+                    total_price += segment_data["ticket_price"]
+
+                    booked_segments.append({
+                        "segment_order": index,
+                        "flight_number": segment_data["flight_number"],
+                        "seat_number": segment_data["seat_number"],
+                        "ticket_price": float(segment_data["ticket_price"])
+                    })
+
+                # 7. Complete idempotency record
+                conn.execute(
+                    """
+                    UPDATE idempotency_keys
+                    SET booking_id = %s
+                    WHERE idempotency_key = %s;
+                    """,
+                    (booking_id, idempotency_key)
+                )
+
+                return {
+                    "message": "Multi-flight booking created successfully",
+                    "booking_id": str(booking_id),
+                    "booking_reference": booking_reference,
+                    "booking_status": "Confirmed",
+                    "segments": booked_segments,
+                    "total_price": float(total_price),
+                    "replayed": False
+                }
+
+        except psycopg.Error as exc:
+            if exc.sqlstate == "40001":
+                print(f"Serialization failure on attempt {attempt + 1}")
+
+                if attempt == 2:
+                    raise HTTPException(
+                        503,
+                        "Transaction failed after 3 attempts"
+                    )
+
+                wait_time = 0.2 * (2 ** attempt)
+                print(f"Retrying after {wait_time} seconds...")
+                time.sleep(wait_time)
+                continue
+
+            print(f"Database error: {exc}")
+            raise HTTPException(
+                500,
+                "Database operation failed"
+            )
+
+    raise HTTPException(503, "Booking could not be completed")
