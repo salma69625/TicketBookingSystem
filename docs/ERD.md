@@ -1,5 +1,6 @@
 
 erDiagram
+
     AIRPORTS {
         UUID airport_id PK
         STRING airport_name
@@ -89,20 +90,31 @@ erDiagram
         UUID idempotency_key PK
         UUID user_id FK
         STRING request_hash
-        UUID booking_id FK
+        UUID booking_id FK "NULLABLE"
         TIMESTAMPTZ created_at
     }
 
     AIRLINES ||--o{ AIRCRAFTS : owns
+
     AIRCRAFTS ||--o{ FLIGHTS : operates
+
     AIRPORTS ||--o{ FLIGHTS : departure
     AIRPORTS ||--o{ FLIGHTS : arrival
+
     FLIGHTS ||--o{ SEATS : contains
+
     USERS ||--o{ BOOKINGS : creates
+
     BOOKINGS ||--o{ BOOKING_SEGMENTS : contains
+
     FLIGHTS ||--o{ BOOKING_SEGMENTS : included_in
+
     BOOKING_SEGMENTS ||--o{ BOOKING_DETAILS : has
+
     PASSENGERS ||--o{ BOOKING_DETAILS : travels
+
     SEATS ||--o{ BOOKING_DETAILS : assigned_to
+
     USERS ||--o{ IDEMPOTENCY_KEYS : creates
+
     BOOKINGS o|--o{ IDEMPOTENCY_KEYS : referenced_by

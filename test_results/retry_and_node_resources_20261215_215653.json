@@ -1,0 +1,98 @@
+{
+  "generated_at_utc": "2026-12-15T19:56:53.890683+00:00",
+  "retry_test": {
+    "status": "PASS",
+    "attempts": [
+      {
+        "sqlstate": "40001",
+        "retryable_by_backend": true,
+        "retry_delay_example_seconds": 0.264,
+        "error": "restart transaction: crdb_internal.force_retry(): TransactionRetryWithProtoRefreshError: forced by crdb_internal.force_retry()"
+      }
+    ],
+    "note": "A real CockroachDB 40001 was observed and the production backend helper classified it as retryable. This validates error classification, not a full booking-route retry."
+  },
+  "read_load_test": {
+    "total_requests": 300,
+    "successful_requests": 300,
+    "failed_requests": 0,
+    "concurrency": 30,
+    "average_latency_ms": 188.06,
+    "max_latency_ms": 462.24,
+    "status_counts": {
+      "200": 300
+    },
+    "errors": []
+  },
+  "resource_samples_count": 6,
+  "resource_sampling_interval_seconds": 1,
+  "per_node_resource_summary": {
+    "ticket-v231-cluster-node1": {
+      "samples": 2,
+      "average_cpu_percent": 8.38,
+      "max_cpu_percent": 9.01,
+      "memory_usage_samples": [
+        "511.7MiB",
+        "511.7MiB"
+      ]
+    },
+    "ticket-v231-cluster-node2": {
+      "samples": 2,
+      "average_cpu_percent": 41.83,
+      "max_cpu_percent": 74.77,
+      "memory_usage_samples": [
+        "533.7MiB",
+        "533.9MiB"
+      ]
+    },
+    "ticket-v231-cluster-node3": {
+      "samples": 2,
+      "average_cpu_percent": 27.38,
+      "max_cpu_percent": 44.76,
+      "memory_usage_samples": [
+        "657.8MiB",
+        "657.5MiB"
+      ]
+    }
+  },
+  "resource_samples": [
+    {
+      "timestamp_utc": "2026-12-15T19:56:50.702937+00:00",
+      "container": "ticket-v231-cluster-node1",
+      "cpu_percent": 7.74,
+      "memory_usage": "511.7MiB"
+    },
+    {
+      "timestamp_utc": "2026-12-15T19:56:50.702937+00:00",
+      "container": "ticket-v231-cluster-node2",
+      "cpu_percent": 74.77,
+      "memory_usage": "533.7MiB"
+    },
+    {
+      "timestamp_utc": "2026-12-15T19:56:50.702937+00:00",
+      "container": "ticket-v231-cluster-node3",
+      "cpu_percent": 44.76,
+      "memory_usage": "657.8MiB"
+    },
+    {
+      "timestamp_utc": "2026-12-15T19:56:53.890325+00:00",
+      "container": "ticket-v231-cluster-node1",
+      "cpu_percent": 9.01,
+      "memory_usage": "511.7MiB"
+    },
+    {
+      "timestamp_utc": "2026-12-15T19:56:53.890325+00:00",
+      "container": "ticket-v231-cluster-node2",
+      "cpu_percent": 8.89,
+      "memory_usage": "533.9MiB"
+    },
+    {
+      "timestamp_utc": "2026-12-15T19:56:53.890325+00:00",
+      "container": "ticket-v231-cluster-node3",
+      "cpu_percent": 10.01,
+      "memory_usage": "657.5MiB"
+    }
+  ],
+  "monitor_errors": [],
+  "interpretation": "CPU and memory were sampled from Docker for each CockroachDB container during GET /flights load. This is observed utilization for this workload."
+}
