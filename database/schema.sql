@@ -1,4 +1,3 @@
-
 CREATE TABLE airports (
     airport_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     airport_name STRING NOT NULL,
@@ -45,8 +44,14 @@ CREATE TABLE flights (
     status STRING NOT NULL DEFAULT 'Scheduled',
 
     CHECK (origin_airport_id <> destination_airport_id),
-    CHECK (arrival_time > departure_time)
+    CHECK (arrival_time > departure_time),
+
+    -- same flight number may repeat on different dates, but not at the same time
+    UNIQUE (flight_number, departure_time)
 );
+
+-- The booking API looks flights up by flight_number on every request.
+CREATE INDEX idx_flights_flight_number ON flights (flight_number);
 
 CREATE TABLE seats (
     seat_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -101,6 +106,8 @@ CREATE TABLE bookings (
         CHECK (booking_status IN ('Pending', 'Confirmed', 'Cancelled')),
     booked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX idx_bookings_user_id ON bookings (user_id);
 CREATE TABLE booking_segments (
     segment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 

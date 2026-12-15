@@ -1,0 +1,45 @@
+{
+    "load_test": {
+        "total_requests": 500,
+        "successful": 500,
+        "failed": 0,
+        "duration_seconds": 2.308,
+        "requests_per_second": 216.61,
+        "average_latency_ms": 219.38
+    },
+    "concurrent_booking": {
+        "flight": "BA155",
+        "seat": "A10",
+        "response_statuses": [
+            200,
+            409
+        ],
+        "final_seat_status": "Booked",
+        "passed": true
+    },
+    "node_failure": {
+        "node": "ticket-v231-cluster-node1",
+        "http_statuses": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+        ],
+        "passed": true
+    },
+    "cluster_recovery": {
+        "node": "ticket-v231-cluster-node1",
+        "recovered": true,
+        "status_output": "id\taddress\tsql_address\tbuild\tstarted_at\tupdated_at\tlocality\tis_available\tis_live\n1\tticket-v231-cluster-node1:26257\tticket-v231-cluster-node1:26257\tv23.1.0\t2026-12-15 18:31:36.286476 +0000 UTC\t2026-12-15 18:31:36.678208 +0000 UTC\t\ttrue\ttrue\n2\tticket-v231-cluster-node3:26257\tticket-v231-cluster-node3:26257\tv23.1.0\t2026-12-15 16:55:25.406537 +0000 UTC\t2026-12-15 18:31:34.435777 +0000 UTC\t\ttrue\ttrue\n3\tticket-v231-cluster-node2:26257\tticket-v231-cluster-node2:26257\tv23.1.0\t2026-12-15 16:55:27.489647 +0000 UTC\t2026-12-15 18:31:36.513441 +0000 UTC\t\ttrue\ttrue\n"
+    },
+    "post_recovery_api": {
+        "http_status": 200,
+        "passed": true
+    }
+}

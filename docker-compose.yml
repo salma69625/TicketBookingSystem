@@ -1,0 +1,74 @@
+
+services:
+  node1:
+    image: cockroachdb/cockroach:v23.1.0
+    container_name: ticket-v231-cluster-node1
+    hostname: ticket-v231-cluster-node1
+    command:
+      - start
+      - --insecure
+      - --listen-addr=0.0.0.0:26257
+      - --advertise-addr=ticket-v231-cluster-node1:26257
+      - --http-addr=0.0.0.0:8080
+      - --join=ticket-v231-cluster-node1:26257,ticket-v231-cluster-node2:26257,ticket-v231-cluster-node3:26257
+    ports:
+      - "26358:26257"
+      - "8084:8080"
+    volumes:
+      - node1-data:/cockroach/cockroach-data
+    networks:
+      - cluster-net
+
+  node2:
+    image: cockroachdb/cockroach:v23.1.0
+    container_name: ticket-v231-cluster-node2
+    hostname: ticket-v231-cluster-node2
+    command:
+      - start
+      - --insecure
+      - --listen-addr=0.0.0.0:26257
+      - --advertise-addr=ticket-v231-cluster-node2:26257
+      - --http-addr=0.0.0.0:8080
+      - --join=ticket-v231-cluster-node1:26257,ticket-v231-cluster-node2:26257,ticket-v231-cluster-node3:26257
+    ports:
+      - "26359:26257"
+      - "8085:8080"
+    volumes:
+      - node2-data:/cockroach/cockroach-data
+    networks:
+      - cluster-net
+
+  node3:
+    image: cockroachdb/cockroach:v23.1.0
+    container_name: ticket-v231-cluster-node3
+    hostname: ticket-v231-cluster-node3
+    command:
+      - start
+      - --insecure
+      - --listen-addr=0.0.0.0:26257
+      - --advertise-addr=ticket-v231-cluster-node3:26257
+      - --http-addr=0.0.0.0:8080
+      - --join=ticket-v231-cluster-node1:26257,ticket-v231-cluster-node2:26257,ticket-v231-cluster-node3:26257
+    ports:
+      - "26360:26257"
+      - "8086:8080"
+    volumes:
+      - node3-data:/cockroach/cockroach-data
+    networks:
+      - cluster-net
+
+volumes:
+  node1-data:
+    external: true
+    name: ticket-v231-cluster-node1-data
+  node2-data:
+    external: true
+    name: ticket-v231-cluster-node2-data
+  node3-data:
+    external: true
+    name: ticket-v231-cluster-node3-data
+
+networks:
+  cluster-net:
+    external: true
+    name: ticket-v231-cluster-net

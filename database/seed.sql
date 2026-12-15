@@ -1,4 +1,3 @@
-
 BEGIN;
 
 -- =========================================
@@ -202,5 +201,54 @@ WHERE a.registration_code = 'HZ-ASD'
 AND NOT EXISTS (
     SELECT 1 FROM flights WHERE flight_number = 'SV302'
 );
+
+
+-- =========================================
+-- 5. SEATS
+-- Seat numbers are <letter><row> (A1, B1, C1, D1, A2, ...), 4 seats per row,
+-- up to 200 seats per flight and never more than the aircraft's seat_capacity.
+--   rows 1-2  -> First, rows 3-10 -> Business, rows 11+ -> Economy
+-- =========================================
+
+INSERT INTO seats (flight_id, seat_number, seat_class)
+SELECT
+    f.flight_id,
+    l.letter || r.row_num::STRING,
+    CASE
+        WHEN r.row_num <= 2  THEN 'First'
+        WHEN r.row_num <= 10 THEN 'Business'
+        ELSE 'Economy'
+    END
+FROM flights f
+JOIN aircrafts a ON a.aircraft_id = f.aircraft_id
+CROSS JOIN generate_series(1, 50) AS r(row_num)
+CROSS JOIN (VALUES (1, 'A'), (2, 'B'), (3, 'C'), (4, 'D')) AS l(letter_idx, letter)
+WHERE (r.row_num - 1) * 4 + l.letter_idx <= LEAST(200, a.seat_capacity)
+ON CONFLICT (flight_id, seat_number) DO NOTHING;
+
+
+-- =========================================
+-- 6. TEST USER AND PASSENGER (fixed ids so tests/load tests can reuse them)
+-- =========================================
+
+INSERT INTO users (user_id, full_name, email, password_hash, phone_number)
+VALUES (
+    '11111111-1111-1111-1111-111111111111',
+    'Test User',
+    'test.user@example.com',
+    'not-a-real-hash',
+    '+20000000000'
+)
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO passengers (passenger_id, full_name, date_of_birth, passport_number, nationality)
+VALUES (
+    '22222222-2222-2222-2222-222222222222',
+    'Test Passenger',
+    '1995-05-20',
+    'A00000001',
+    'Egyptian'
+)
+ON CONFLICT (passport_number) DO NOTHING;
 
 COMMIT;
