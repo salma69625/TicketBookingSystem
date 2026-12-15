@@ -304,9 +304,3 @@ December 2026 and earlier successful project checks.
     presence does not mean those write-load scenarios have been
     executed.
 
-## 11. Course Information
-
-**Course:** Distributed Database Systems\
-**Semester:** Fall 2026\
-**Faculty:** Faculty of Computers and Data Science, Alexandria
-University
